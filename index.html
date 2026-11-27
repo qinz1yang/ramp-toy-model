@@ -209,6 +209,19 @@ const W = 1920, H = 1080;
 const BX0 = -0.95, BX1 = 0.95, BY0 = -0.95, BY1 = 0.95;
 const BG = [243, 244, 246], INK = [27, 29, 33], FAINT = [200, 205, 212], SHADOW = [150, 156, 165];
 const RAMP = [43, 93, 140], HOT = [196, 72, 58];
+const GLUE = [104, 132, 170], GLUE_EDGE = [128, 150, 182];   // the two faces z = 0 and z = lam, which are one face of R^2 x S^1
+
+/* Display of R^2 x S^1_lam: the box R^2 x [0, lam] with its bottom and top faces glued.
+   bendPt rolls the box up along z into a solid torus (b = 1: the two faces meet). Only the
+   picture is deformed; slopes and colours always come from the flat ramp. The circle
+   direction is stretched for display so that the torus has core radius R1. */
+const R1 = 1.6, K1 = TAU * R1 / LAM;
+function bendPt(x, y, z, b) {
+  if (b < 1e-4) return [x, y, z];
+  const k = 1 + (K1 - 1) * b, s = (z - LAM / 2) * k;
+  const Rb = LAM * k / (TAU * b), a = s / Rb, r = Rb + y;
+  return [x, -Rb + r * Math.cos(a), LAM / 2 + r * Math.sin(a)];
+}
 const css = (c, a = 1) => `rgba(${c[0] | 0},${c[1] | 0},${c[2] | 0},${a})`;
 const clamp01 = x => Math.min(1, Math.max(0, x));
 const mix = (a, b, t) => a + (b - a) * t;
@@ -221,12 +234,13 @@ const cv = document.getElementById("cv");
 const ctx = cv.getContext("2d");
 
 function projector(v) {
-  const zoom = v.zoom ?? 1, focus = v.focus ?? [0, 0, 0], focusMix = v.focusMix ?? 0, pad = v.pad ?? 90;
+  const zoom = v.zoom ?? 1, focus = v.focus ?? [0, 0, 0], focusMix = v.focusMix ?? 0, pad = v.pad ?? 90, bend = v.bend ?? 0;
   const cp = Math.cos(v.phi), sp = Math.sin(v.phi), ce = Math.cos(v.eps), se = Math.sin(v.eps);
-  const raw = (x, y, z) => { const x1 = x * cp - y * sp, y1 = x * sp + y * cp; return [x1, y1 * se + z * ce, -y1 * ce + z * se]; };
+  const raw0 = (x, y, z) => { const x1 = x * cp - y * sp, y1 = x * sp + y * cp; return [x1, y1 * se + z * ce, -y1 * ce + z * se]; };
+  const raw = (x, y, z) => { const q = bendPt(x, y, z, bend); return raw0(q[0], q[1], q[2]); };
   let mnx = Infinity, mxx = -Infinity, mny = Infinity, mxy = -Infinity;
-  for (const x of [BX0, BX1]) for (const y of [BY0, BY1]) for (const z of [0, LAM]) {
-    const p = raw(x, y, z);
+  for (const x of [BX0, BX1]) for (const y of [BY0, BY1]) for (let i = 0; i <= 32; i++) {
+    const p = raw(x, y, LAM * i / 32);
     mnx = Math.min(mnx, p[0]); mxx = Math.max(mxx, p[0]); mny = Math.min(mny, p[1]); mxy = Math.max(mxy, p[1]);
   }
   const r = v.rect, s = Math.min((r.w - 2 * pad) / (mxx - mnx), (r.h - 2 * pad) / (mxy - mny));
@@ -265,12 +279,32 @@ function drawPlanar(P, f, color, width = 5) {
   for (let j = 0; j < N; j++) pts[j] = P(f[2 * j], f[2 * j + 1], 0);
   strokePts(pts, true, css(color), width);
 }
-function drawBox(P, zt) {
+// The box R^2 x [0, zt]; with glue > 0 its bottom and top faces are drawn alike (they are one face).
+// slices > 0 also draws a few of the R^2 slices R^2 x {z} (shown while the box is rolled up).
+function drawBox(P, zt, glue = 0, slices = 0) {
   const c = [[BX0, BY0], [BX1, BY0], [BX1, BY1], [BX0, BY1]];
-  strokePts(c.map(q => P(q[0], q[1], 0)), true, css(FAINT), 1.8);
+  const bot = c.map(q => P(q[0], q[1], 0)), top = c.map(q => P(q[0], q[1], zt));
+  const faceCol = css(mixc(FAINT, GLUE_EDGE, glue));
+  if (slices > 0.001 && zt > 1e-3) withAlpha(0.6 * slices, () => {
+    for (let i = 1; i < 7; i++) strokePts(c.map(q => P(q[0], q[1], zt * i / 7)), true, css(FAINT), 1.2);
+  });
+  if (glue > 0.001) {
+    ctx.fillStyle = css(GLUE, 0.11 * glue);
+    for (const face of zt > 1e-3 ? [bot, top] : [bot]) {
+      ctx.beginPath(); face.forEach((p, i) => i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])); ctx.closePath(); ctx.fill();
+    }
+  }
   if (zt > 1e-3) {
-    strokePts(c.map(q => P(q[0], q[1], zt)), true, css(FAINT), 1.6, [7, 9], "butt");
-    for (const q of c) strokePts([P(q[0], q[1], 0), P(q[0], q[1], zt)], false, css(FAINT), 1.6, [7, 9], "butt");
+    for (const q of c) {
+      const pts = [];
+      for (let i = 0; i <= 40; i++) pts.push(P(q[0], q[1], zt * i / 40));
+      strokePts(pts, false, css(FAINT), 1.6, [7, 9], "butt");
+    }
+  }
+  strokePts(bot, true, faceCol, 1.8 + 0.4 * glue);
+  if (zt > 1e-3) {
+    if (glue > 0.5) strokePts(top, true, faceCol, 1.8 + 0.4 * glue);
+    else strokePts(top, true, css(FAINT), 1.6, [7, 9], "butt");
   }
 }
 function drawRamp(P, f, o) {
@@ -316,11 +350,16 @@ const full = { x: 0, y: 0, w: W, h: H }, leftR = { x: 0, y: 0, w: W / 2, h: H },
 const lerpRect = (a, b, t) => ({ x: mix(a.x, b.x, t), y: mix(a.y, b.y, t), w: mix(a.w, b.w, t), h: mix(a.h, b.h, t) });
 const topEps = Math.PI / 2, eps3D = 0.42;
 const A1_FLOW0 = 1.8, A1_FLOW1 = 7.3, A1_HOLD1 = 9.8, A1_END = 11.0;
-const A2_TILT1 = 13.8, A2_LIFT0 = 12.3, A2_LIFT1 = 16.0, A2_MARK0 = 16.2, A2_MARK1 = 19.9, A2_END = 20.0;
-const A3_MOVE1 = 21.3, A3_LEFT0 = 20.9, A3_SPLIT1 = 22.0, A3_FLOW1 = 27.0, A3_SLOW1 = 32.0, A3_FLOW2 = 42.0, END = 45.0;
+const A2_TILT1 = 13.8, A2_LIFT0 = 12.3, A2_LIFT1 = 16.0, A2_MARK0 = 16.2, A2_MARK1 = 19.9;
+// gluing z = 0 to z = lam: roll the box into a solid torus, hold, unroll
+const A2_GLUE0 = 19.9, A2_BEND0 = 20.2, A2_BEND1 = 23.6, A2_UNBEND0 = 26.2, A2_UNBEND1 = 28.6, A2_END = 28.7;
+const A3_MOVE1 = 30.0, A3_LEFT0 = 29.6, A3_SPLIT1 = 30.7, A3_FLOW1 = 35.7, A3_SLOW1 = 40.7, A3_FLOW2 = 50.7;
+const A3_BEND0 = 51.1, A3_BEND1 = 54.3, END = 57.5;
 const END_IDX = 380, LOOP = END + 1.6;
 
-const phiAt = t => -0.55 * ease(seg(t, A1_END, A2_TILT1)) - 0.022 * Math.max(0, t - 14);
+// Slow swing of the camera: about -0.55 for the flat box, about -0.85 (a 3/4 view of the ring)
+// while the box is rolled up at t ~ 25 and t ~ 54.
+const phiAt = t => ease(seg(t, A1_END, A2_TILT1)) * (-0.55 - 0.3 * Math.sin(Math.PI * (t - 10.35) / 29.1) ** 2);
 function sharedIdx(t) {
   if (t < A3_SPLIT1) return 0;
   const s = seg(t, A3_SPLIT1, A3_FLOW1);
@@ -365,8 +404,10 @@ function scene(t) {
   if (t < A2_END || !SIM.ramp) {
     const tt = Math.min(t, A2_END - 1e-6);
     const tilt = ease(seg(tt, A1_END, A2_TILT1)), lift = ease(seg(tt, A2_LIFT0, A2_LIFT1));
-    const P = projector({ phi: phiAt(tt), eps: mix(topEps, eps3D, tilt), rect: full });
-    withAlpha(lift, () => drawBox(P, LAM * lift));
+    const glue = ease(seg(tt, A2_GLUE0, A2_GLUE0 + 0.7));
+    const bend = ease(seg(tt, A2_BEND0, A2_BEND1)) * (1 - ease(seg(tt, A2_UNBEND0, A2_UNBEND1)));
+    const P = projector({ phi: phiAt(tt), eps: mix(topEps, eps3D, tilt) + 0.18 * bend, rect: full, bend });
+    withAlpha(lift, () => drawBox(P, LAM * lift, glue, bend));
     drawRamp(P, LIM0, { lamEff: LAM * lift, colorMix: lift, shadow: lift });
     const m = ease(seg(tt, A2_MARK0, A2_MARK0 + 0.5)) * (1 - ease(seg(tt, A2_MARK1 - 0.6, A2_MARK1)));
     withAlpha(m, () => {
@@ -395,13 +436,14 @@ function scene(t) {
   withAlpha(split * 0.9, () => strokePts([[W / 2, 90], [W / 2, H - 90]], false, css(FAINT), 1.5));
 
   const zoomAmt = ease(seg(t, A3_FLOW1 + 0.3, A3_FLOW1 + 1.8)) * (1 - ease(seg(t, A3_SLOW1 - 0.8, A3_SLOW1 + 0.6)));
-  const P = projector({ phi: phiAt(t), eps: eps3D, rect: rRect, zoom: 1 + 0.75 * zoomAmt, focus: vFocus, focusMix: zoomAmt });
+  const bendEnd = ease(seg(t, A3_BEND0, A3_BEND1));
+  const P = projector({ phi: phiAt(t), eps: eps3D + 0.18 * bendEnd, rect: rRect, zoom: 1 + 0.75 * zoomAmt, focus: vFocus, focusMix: zoomAmt, bend: bendEnd });
   const idx = rampIdx(t), f = frameAt(SIM.ramp, idx), st = SIM.ramp.st[Math.min(Nr - 1, Math.round(idx))];
   const hl = ease(seg(t, A3_FLOW1 + 0.3, A3_FLOW1 + 0.9)) * (1 - ease(seg(t, A3_SLOW1 - 0.4, A3_SLOW1 + 0.2)));
   const ju = st.uAt, steep = st.maxu > 0.85 && st.L > 2 * LAM && hl > 0;
   const x0 = Math.max(rRect.x, W / 2 * split);
   ctx.save(); ctx.beginPath(); ctx.rect(x0, rRect.y, rRect.x + rRect.w - x0, rRect.h); ctx.clip();
-  drawBox(P, LAM);
+  drawBox(P, LAM, 1, bendEnd);
   const o = { lamEff: LAM };
   if (steep) {
     o.glow = hl * (0.85 + 0.15 * Math.sin(TAU * 1.1 * t));
